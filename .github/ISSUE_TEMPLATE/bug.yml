@@ -1,0 +1,22 @@
+name: Bug report
+description: Report a reproducible AWE behavior using synthetic data.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: AWE version and runtime versions
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal repro with synthetic data
+      description: Include the command and expected behavior. Omit private paths, tokens, prompts, native receipt text, and browser profiles.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Observed outcome and actual execution environment
+    validations:
+      required: true

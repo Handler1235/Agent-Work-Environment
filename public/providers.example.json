@@ -1,0 +1,54 @@
+{
+  "schema": "awe.providers/v1",
+  "providers": [
+    {
+      "id": "windows.rc6",
+      "name": "Locally installed WUIL Windows provider",
+      "mode": "exec",
+      "task": true,
+      "entry": {
+        "root": "absolute",
+        "path": "C:/tools/wuil/windows/wuil.exe",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "args": [
+        "--instance",
+        {
+          "task": "instance"
+        }
+      ],
+      "env": {
+        "WUIL_STATE_ROOT": "windows"
+      },
+      "docs": [],
+      "limits": "Template only. Install the Windows provider separately and replace the path and digest. Use only an authorized instance and current window references."
+    },
+    {
+      "id": "web.node",
+      "name": "Locally installed WUIL Web provider",
+      "mode": "exec",
+      "task": true,
+      "entry": {
+        "root": "absolute",
+        "path": "C:/tools/node/node.exe",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "args": [
+        {
+          "root": "absolute",
+          "path": "C:/tools/wuil/web/bin/wuil-web.mjs",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "--state-dir",
+        {
+          "task": "web"
+        }
+      ],
+      "env": {
+        "WUIL_WEB_WORKSPACE_DIR": "work"
+      },
+      "docs": [],
+      "limits": "Template only. Install the Web provider and its entire runtime separately. Replace the paths and digests. Launch the original CLI directly and keep its request IDs."
+    }
+  ]
+}

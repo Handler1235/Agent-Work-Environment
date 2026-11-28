@@ -1,0 +1,17 @@
+name: Usage feedback
+description: Describe a capability gap observed in an engineering task.
+body:
+  - type: textarea
+    id: situation
+    attributes:
+      label: What task did you try
+      description: Use a short, non-sensitive summary.
+    validations:
+      required: true
+  - type: textarea
+    id: gap
+    attributes:
+      label: What happened and what helped
+      description: An inspected aggregate usage export is optional.
+    validations:
+      required: true

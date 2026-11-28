@@ -1,0 +1,71 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "Agent-Work-Environment",
+      "version": "0.1.0",
+      "bom-ref": "awe",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "name": "Node.js",
+      "version": "24.x",
+      "scope": "required",
+      "bom-ref": "external-node",
+      "properties": [
+        {
+          "name": "awe:distribution",
+          "value": "external"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "Python",
+      "version": "3.11+",
+      "scope": "required",
+      "bom-ref": "external-python",
+      "properties": [
+        {
+          "name": "awe:distribution",
+          "value": "external"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "PowerShell",
+      "version": "7.x",
+      "scope": "required",
+      "bom-ref": "external-powershell",
+      "properties": [
+        {
+          "name": "awe:distribution",
+          "value": "external"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "awe",
+      "dependsOn": [
+        "external-node",
+        "external-python",
+        "external-powershell"
+      ]
+    }
+  ]
+}
