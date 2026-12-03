@@ -17,6 +17,20 @@ The state directory receives one immutable JSON file per observation under `usag
 
 Use `--origin historical` for prior acceptance or earlier work and `--origin synthetic` for fixtures. `live` is the default for current work. With no task, pass `--version` and `--binding` when they are known, and select an optional `--session` to retain a stable run identity. Reuse the same session label when importing the same run. Use distinct labels for separate source runs of the same Codex thread or for different unbound Web sessions. Native Codex streams identify items by thread and item ID and turns by ordinal within the stream. A session label makes the run boundary explicit when a thread is reused.
 
+## Registered task adoption
+
+Use the task ID assigned at handoff before choosing the tool route. Register all tasks in the selected cohort, including tasks handled by other tools. Use the same project, ID and origin for closeout. Closeouts record a reviewed determination with an explicit source file. Supply the evidence for an actual call to a provider for `used`, or the completed alternative route with confirmed non-use for `not-used`. Discovery, a resolved recipe and a failed evidence import leave usage uncertain. A provider receipt and the independently verified business result can support different determinations.
+
+~~~powershell
+python -B usage/awe_usage.py --state-root $state task-start --project engineering --id $taskId
+python -B usage/awe_usage.py --state-root $state task-close --project engineering --id $taskId --usage used --verification verified --evidence $reviewReceipt
+python -B usage/awe_usage.py --state-root $state task-report --project engineering --format markdown
+~~~
+
+The task ledger is local under `usage/tasks/`. It saves the scoped task reference and source digest, and preserves late and conflicting observations. Repeat handoff and identical closeout records are idempotent. Verify a missing receipt by using the original provider reference. Once evidence is available, append another closeout. Keep the ordinary `collect` operation for detailed command, receipt and cost data from the same task.
+
+`task-report` defaults to the live origin and filters the intake time with `--from` and `--to` in UTC. The report includes closeouts available at report time. Given U used, N confirmed non-use, and X unknown among T registered tasks, it reports an adoption interval from U/T to (U+X)/T and determinate coverage of (U+N)/T. Conflicting determinations stay unknown. Empty or damaged cohorts have unknown ratios. The figures describe the registered cohort. Aggregate `export` continues to cover the original journal observations. See the [project recipes](USE01-Recipes.md) for two first-use experiments.
+
 ## Evidence and coverage
 
 | Input | Native source | What the collector measures |

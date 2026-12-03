@@ -9,3 +9,5 @@ Resume an existing task by its explicit task file or by `--state-root DIR --work
 The built-in file Provider performs explicit local reads and writes. It never replaces an existing output. Optional Providers use binaries that the operator separately installs and pins. Their event and failure semantics come from those Providers.
 
 Use the `usage_cli` returned by `env` for local usage evidence. Run the selected script with Python 3.11+ and `--help`.
+
+For task adoption reporting, use the local usage CLI's task-start, task-close and task-report commands with the existing handoff ID.

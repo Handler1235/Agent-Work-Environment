@@ -46,6 +46,10 @@ def main():
         assert envelope(*stable, "env")["installation_id"] == installation_id
         assert any("files.exact" in category["entries"] for category in envelope(*stable, "list")["categories"])
 
+        usage = (sys.executable, "-B", install/"versions"/"ci-blue"/"usage"/"awe_usage.py", "--state-root", state)
+        intake = ("--project", "synthetic", "--origin", "synthetic", "--id", "file-smoke")
+        assert json.loads(run(*usage, "task-start", *intake))["inserted"]
+        assert not json.loads(run(*usage, "task-start", *intake))["inserted"]
         spec = project / "spec.json"
         spec.write_text(json.dumps({"goal": "Synthetic source regression", "authorization_ref": "Owned fixture."}),
                         encoding="utf-8")
@@ -87,7 +91,9 @@ def main():
             {"type": "turn.completed", "usage": {"input_tokens": 60, "cached_input_tokens": 7, "output_tokens": 8}},
         ]
         native.write_bytes(b"".join((json.dumps(row)+"\n").encode() for row in rows))
-        usage = (sys.executable, "-B", install/"versions"/"ci-blue"/"usage"/"awe_usage.py", "--state-root", state)
+        run(*usage, "task-close", *intake, "--usage", "used", "--verification", "verified", "--evidence", result)
+        adoption = json.loads(run(*usage, "task-report", "--project", "synthetic", "--origin", "synthetic"))
+        assert (adoption["total"], adoption["used"], adoption["used_task_verification"]["verified"]) == (1, 1, 1)
         collect = ("collect", "--project", "synthetic", "--task", context, "--origin", "synthetic",
                    "--codex-events", native)
         run(*usage, *collect)

@@ -14,6 +14,9 @@ from uuid import uuid4
 
 
 SCHEMA = "awe.usage/v1"
+TASK_NOTE_SCHEMA = "awe.usage-task/v1"
+TASK_USAGE = ("used", "not-used", "unknown")
+TASK_VERIFICATION = ("verified", "failed", "unknown")
 MAX_INPUT = 128 * 1024 * 1024
 SHA = re.compile(r"[a-f0-9]{64}")
 PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
@@ -476,19 +479,141 @@ def write_once(directory, entry):
         temporary.unlink(missing_ok=True)
 
 
-def storage(args, create):
+def storage(args, create, entries="events"):
     # Inspect every ancestor, including junctions. Use only a caller-selected filesystem root.
     root = Path(os.path.abspath(args.state_root))
     for path in (*reversed(root.parents), root):
         no_alias(path)
     require(root.is_dir())
     folder = root / "usage"
-    directory = folder / "events"
+    directory = folder / entries
     if create or folder.exists():
         require_dir(folder, create)
     if create or directory.exists():
         require_dir(directory, create)
     return directory
+
+
+def task_note_content(project, origin, task_ref, phase, usage="unknown", verification="unknown", evidence=None):
+    return {"schema": TASK_NOTE_SCHEMA, "project_ref": project, "origin": origin,
+            "call_ref": task_ref, "phase": phase, "usage": usage, "verification": verification,
+            "evidence_sha256": evidence}
+
+
+def task_note(project, origin, task_ref, phase, usage="unknown", verification="unknown", evidence=None):
+    content = task_note_content(project, origin, task_ref, phase, usage, verification, evidence)
+    digest = sha(encode(content))
+    return {**content, "event_id": digest, "source_digest": digest, "recorded_at": stamp()}
+
+
+def read_task_note(path):
+    row = load_json(read_input(path))
+    require(row.get("schema") == TASK_NOTE_SCHEMA and row.get("origin") in ORIGINS and
+            row.get("phase") in ("intake", "closeout") and row.get("usage") in TASK_USAGE and
+            row.get("verification") in TASK_VERIFICATION and digest_is_valid(row.get("call_ref")) and
+            timestamp(row.get("recorded_at")) is not None)
+    checked_label(row.get("project_ref"), PROJECT)
+    evidence = row.get("evidence_sha256")
+    require(evidence is None or digest_is_valid(evidence))
+    if row["phase"] == "intake":
+        require(row["usage"] == row["verification"] == "unknown" and evidence is None)
+    elif row["usage"] != "unknown" or row["verification"] != "unknown":
+        require(evidence is not None)
+    expected = sha(encode(task_note_content(row["project_ref"], row["origin"], row["call_ref"], row["phase"],
+                                            row["usage"], row["verification"], evidence)))
+    require(path.stem == row.get("event_id") == row.get("source_digest") == expected)
+    return row
+
+
+def record_task(args):
+    require(0 < len(args.id) <= 500 and args.id.strip() == args.id and
+            all(ord(character) >= 32 for character in args.id))
+    task_ref = sha(encode([args.project, args.origin, args.id]))
+    intake = task_note(args.project, args.origin, task_ref, "intake")
+    directory = storage(args, create=args.command == "task-start", entries="tasks")
+    if args.command == "task-start":
+        entry = intake
+    else:
+        # Resolve the registered identity before accepting a closeout, including a retry.
+        read_task_note(directory / (intake["event_id"] + ".json"))
+        require(args.evidence is not None or args.usage == args.verification == "unknown")
+        evidence = sha(read_input(args.evidence)) if args.evidence is not None else None
+        entry = task_note(args.project, args.origin, task_ref, "closeout",
+                          args.usage, args.verification, evidence)
+    return {"status": "OK", "task_ref": task_ref, "event_id": entry["event_id"],
+            "inserted": write_once(directory, entry)}
+
+
+def review_value(closeouts, field):
+    known = {entry[field] for entry in closeouts} - {"unknown"}
+    return next(iter(known)) if len(known) == 1 else "unknown", len(known) > 1
+
+
+def task_report(args):
+    require(args.start is None or args.end is None or args.start < args.end)
+    directory = storage(args, create=False, entries="tasks")
+    intakes = {}
+    closeouts = defaultdict(list)
+    corrupt = 0
+    for path in sorted(directory.glob("*.json")):
+        try:
+            row = read_task_note(path)
+        except (OSError, UnicodeError, ValueError, TypeError, KeyError, RecursionError):
+            corrupt += 1
+            continue
+        if row["origin"] != args.origin or args.project is not None and row["project_ref"] != args.project:
+            continue
+        key = row["project_ref"], row["call_ref"]
+        if row["phase"] == "intake":
+            intakes[key] = row
+        else:
+            closeouts[key].append(row)
+    unmatched = sum(len(rows) for key, rows in closeouts.items() if key not in intakes)
+    tasks = []
+    for key, intake in sorted(intakes.items(), key=lambda item: (item[1]["recorded_at"], item[0])):
+        when = timestamp(intake["recorded_at"])
+        if (args.start is not None and when < args.start) or (args.end is not None and when >= args.end):
+            continue
+        notes = closeouts[key]
+        usage, usage_conflict = review_value(notes, "usage")
+        verification, verification_conflict = review_value(notes, "verification")
+        tasks.append({"task_ref": intake["call_ref"], "project_ref": intake["project_ref"], "registered_at": when,
+                      "usage": usage, "verification": verification,
+                      "conflicting_use_evidence": usage_conflict, "conflicting_verification": verification_conflict,
+                      "closeouts": [{"event_id": row["event_id"], "usage": row["usage"],
+                                     "verification": row["verification"], "evidence_sha256": row["evidence_sha256"]}
+                                    for row in notes]})
+    counts = Counter(row["usage"] for row in tasks)
+    outcomes = Counter(row["verification"] for row in tasks if row["usage"] == "used")
+    total = len(tasks)
+    measured = total > 0 and not (corrupt or unmatched)
+    return {"schema": "awe.usage-task-report/v1", "status": "PARTIAL" if corrupt or unmatched else "OK",
+            "scope": "registered_tasks_only", "origin": args.origin, "total": total,
+            "used": counts["used"], "not_used": counts["not-used"], "unknown": counts["unknown"],
+            "adoption": {"lower": counts["used"] / total if measured else None,
+                         "upper": (counts["used"] + counts["unknown"]) / total if measured else None,
+                         "determinate_coverage": (counts["used"] + counts["not-used"]) / total if measured else None},
+            "used_task_verification": {key: outcomes[key] for key in TASK_VERIFICATION},
+            "corrupt_records": corrupt, "unmatched_closeouts": unmatched, "tasks": tasks}
+
+
+def task_markdown(result):
+    adoption = result["adoption"]
+    def pct(key):
+        return "UNKNOWN" if adoption[key] is None else f"{adoption[key]:.1%}"
+
+    return "\n".join(["# AWE task adoption", "",
+                      f"Registered {result['total']} | Used {result['used']} | "
+                      f"Not used {result['not_used']} | Unknown {result['unknown']}", "",
+                      f"Adoption {pct('lower')} to {pct('upper')}. "
+                      f"Determinate coverage {pct('determinate_coverage')}. "
+                      "Scope is the registered cohort.", "",
+                      f"Corrupt records {result['corrupt_records']}, unmatched closeouts "
+                      f"{result['unmatched_closeouts']}.", "",
+                      "| Task reference | Project | Usage | Verification |",
+                      "| --- | --- | --- | --- |",
+                      *[f"| {row['task_ref']} | {row['project_ref']} | {row['usage']} | {row['verification']} |"
+                        for row in result["tasks"]], ""])
 
 
 def collect(args):
@@ -721,6 +846,23 @@ def commands():
         cmd.add_argument("--output", type=Path, help="New file for the report. Defaults to stdout.")
         if name == "report":
             cmd.add_argument("--events", action="store_true", help="Include the local observation history.")
+    for name in ("task-start", "task-close"):
+        cmd = sub.add_parser(name, help="Register a task at intake." if name == "task-start"
+                             else "Append an evidence-based closeout.")
+        cmd.add_argument("--project", required=True, type=label_type(PROJECT, "project"))
+        cmd.add_argument("--id", required=True, help="Stable task ID from the handoff. It is hashed in storage.")
+        cmd.add_argument("--origin", choices=sorted(ORIGINS), default="live")
+        if name == "task-close":
+            cmd.add_argument("--usage", choices=TASK_USAGE, default="unknown")
+            cmd.add_argument("--verification", choices=TASK_VERIFICATION, default="unknown")
+            cmd.add_argument("--evidence", type=Path, help="Original evidence for the reviewed closeout. Only its hash is saved.")
+    cmd = sub.add_parser("task-report", help="Report adoption in an explicitly registered cohort.")
+    cmd.add_argument("--project", type=label_type(PROJECT, "project"))
+    cmd.add_argument("--origin", choices=sorted(ORIGINS), default="live")
+    cmd.add_argument("--from", dest="start", type=time_filter, help="Inclusive intake time.")
+    cmd.add_argument("--to", dest="end", type=time_filter, help="Exclusive intake time.")
+    cmd.add_argument("--format", choices=("json", "markdown"), default="json")
+    cmd.add_argument("--output", type=Path, help="New output file. Defaults to stdout.")
     return parser
 
 
@@ -731,13 +873,20 @@ def main():
             result = collect(args) if args.command == "collect" else feedback(args)
             sys.stdout.buffer.write(encode(result))
             return 0
-        require(args.start is None or args.end is None or args.start < args.end)
-        rows, corrupt = events_for(args)
-        private = args.command == "report"
-        result = summarize(rows, corrupt, private)
-        if private and args.events:
-            result["events"] = rows
-        body = encode(result) if args.format == "json" else markdown(result).encode()
+        if args.command in ("task-start", "task-close"):
+            sys.stdout.buffer.write(encode(record_task(args)))
+            return 0
+        if args.command == "task-report":
+            result = task_report(args)
+            body = encode(result) if args.format == "json" else task_markdown(result).encode()
+        else:
+            require(args.start is None or args.end is None or args.start < args.end)
+            rows, corrupt = events_for(args)
+            private = args.command == "report"
+            result = summarize(rows, corrupt, private)
+            if private and args.events:
+                result["events"] = rows
+            body = encode(result) if args.format == "json" else markdown(result).encode()
         if args.output:
             no_alias(args.output)
             with args.output.open("xb") as file:

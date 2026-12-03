@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add a local task adoption cohort with evidence-linked closeouts, idempotent intake and coverage-aware rates.
+- Add engineering recipes for scoped artifact registration and three-column ledger parsing.
+
 ## v0.1.0
 
 - Windows source installer with local, user-selected installation and task state roots.

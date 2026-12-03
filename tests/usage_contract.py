@@ -201,5 +201,60 @@ class UsageTests(unittest.TestCase):
         self.assertFalse((self.root / "replay-marker").exists())
 
 
+    def test_task_adoption_cohort_and_late_closeout(self):
+        use_evidence = json_file(self.root / "used.json", {"independent_oracle": SECRET})
+        other_evidence = json_file(self.root / "other.json", {"route": "another-tool"})
+        cohort = ("--project", "engineering", "--origin", "synthetic")
+        report = ("task-report", *cohort)
+        self.assertEqual(self.run_cli(*report)["adoption"]["lower"], None)
+        self.run_cli("task-close", *cohort, "--id", "missing", success=False)
+        for key in ("used-sample", "other-sample", "unresolved"):
+            first = self.run_cli("task-start", *cohort, "--id", key)
+            again = self.run_cli("task-start", *cohort, "--id", key)
+            self.assertTrue(first["inserted"])
+            self.assertFalse(again["inserted"])
+            self.assertEqual(first["task_ref"], again["task_ref"])
+        self.run_cli("task-start", "--project", "other-project", "--id", "used-sample")
+        self.run_cli("task-close", *cohort, "--id", "unresolved", "--usage", "not-used", success=False)
+        self.run_cli("task-close", *cohort, "--id", "used-sample")
+        close = ("task-close", *cohort, "--id", "used-sample", "--usage", "used",
+                 "--verification", "verified", "--evidence", use_evidence)
+        self.assertTrue(self.run_cli(*close)["inserted"])
+        self.assertFalse(self.run_cli(*close)["inserted"])
+        self.run_cli("task-close", *cohort, "--id", "other-sample", "--usage", "not-used",
+                     "--evidence", other_evidence)
+        result = self.run_cli(*report)
+        self.assertEqual((result["total"], result["used"], result["not_used"], result["unknown"]), (3, 1, 1, 1))
+        self.assertEqual(result["adoption"], {"lower": 1 / 3, "upper": 2 / 3, "determinate_coverage": 2 / 3})
+        self.assertEqual(result["used_task_verification"], {"verified": 1, "failed": 0, "unknown": 0})
+        used = next(row for row in result["tasks"] if row["usage"] == "used")
+        self.assertEqual({note["usage"] for note in used["closeouts"]}, {"used", "unknown"})
+        self.assertIn(sha(use_evidence), {note["evidence_sha256"] for note in used["closeouts"]})
+        self.assertNotIn(SECRET, json.dumps(result))
+        self.assertNotIn("used-sample", json.dumps(result))
+        self.assertEqual(self.run_cli(*report, "--to", "2000-01-01")["total"], 0)
+        self.assertEqual(self.run_cli("task-report")["total"], 1)
+        self.assertEqual(self.run_cli("export")["observations"], 0)
+
+    def test_task_conflicts_and_corrupt_record_remain_uncertain(self):
+        cohort = ("--project", "engineering", "--origin", "synthetic")
+        intake = ("task-start", *cohort, "--id", "one")
+        evidence = json_file(self.root / "evidence.json", {"oracle": "synthetic"})
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(lambda _: self.run_cli(*intake), range(4)))
+        self.assertEqual(sum(result["inserted"] for result in results), 1)
+        for usage in ("used", "not-used"):
+            self.run_cli("task-close", *cohort, "--id", "one", "--usage", usage, "--evidence", evidence)
+        report = self.run_cli("task-report", *cohort)
+        self.assertEqual(report["unknown"], 1)
+        self.assertTrue(report["tasks"][0]["conflicting_use_evidence"])
+        self.assertEqual(report["adoption"]["lower"], 0)
+        (self.root / "usage" / "tasks" / ("f" * 64 + ".json")).write_bytes(b"{")
+        report = self.run_cli("task-report", *cohort)
+        self.assertEqual(report["status"], "PARTIAL")
+        self.assertEqual(report["corrupt_records"], 1)
+        self.assertIsNone(report["adoption"]["upper"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
